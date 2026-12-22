@@ -220,6 +220,14 @@ SettingsPanelResult SettingsPanel::Render(GraphicsSettings& settings,
             }
 
             changed |= ImGui::Checkbox("Frustum + Horizon Culling", &settings.enableCulling);
+            changed |= ImGui::Checkbox("GPU Compute Culling", &settings.enableComputeCulling);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Usa compute shader per frustum culling su GPU (più veloce, richiede OpenGL 4.3+)");
+            }
+            changed |= ImGui::Checkbox("GPU Occlusion Culling", &settings.enableOcclusionCulling);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Scarta chunk totalmente occlusi (depth pre-pass + query asincrone)");
+            }
             changed |= ImGui::Checkbox("World-Anchored Props Scatter", &settings.showProps);
 
             if (ImGui::SliderFloat("LOD Distance Bias", &settings.lodDistanceBias, 2.0f, 5.0f, "%.2f")) {

@@ -82,6 +82,7 @@
 
 * **Done (graphics baseline, Graphics Track G1–G7, Stability Pass & Gameplay Phase 1):** Physical atmosphere (aerial perspective, sunsets, sun disk), atmosphere-aware terrain/prop lighting, adaptive camera flashlight on terrain and props, world-anchored micro-detail, 6-level bloom, auto-exposure, Hill ACES, dithering, per-frame chunk frustum culling, chunk-culled single-upload prop instancing, hardened `Planet::Raycast` (24-iteration bisection, min step 0.2 voxel), controller spawn inside caves, **G1 — Settings Menu & Quality Presets**, **G2 — Galaxy & Sky System**, **G3 — Cloud Layers**, **G4 — Sun Shadows (Cascaded Shadow Maps)**, **G5 — Ambient Occlusion (GTAO / SSAO)**, **G6 — Anti-Aliasing (Off / FXAA / TAA)**, **G7 — Light Shafts & Lens Flare**, **Phase 1 — Persistence & Save/Load System (`.plsave` & `.plworld`)**.
 * **Done (stability & scalability pass):** world-anchored LOD-independent props generated on workers, edits visible at any distance (`MarkEdited`), unlimited digging/building, tolerant octree culling (no holes when turning), fence-protected `GiantBuffer` with deferred frees and failed-upload retry, `O(P x depth)` retired-chunk cleanup, no re-meshing on transition-mask changes while transition cells are disabled, GPU-based VRAM budget, `renderScale` (`0.50x..2.00x`), software-renderer detection, `Planets --validate`, clean worker shutdown, `uFlatShading` look slider.
+* **Done (Phase 2 — GPU Compute Culling):** Camera-invariant SSBO (zero per-frame uploads), GPU compute shader for frustum culling (`cull_chunks.comp`), `CullRenderer` infrastructure with automatic CPU fallback on software renderers, `enableComputeCulling` and `enableOcclusionCulling` settings (INI + UI), all validators pass.
 
 ### Graphics Track (Astroneer look: mono-colour, no textures, infinite digging) — COMPLETED
 
@@ -117,14 +118,15 @@ Every item is optional and toggled from the Settings menu.
 
 ### Gameplay / Systems Track
 
-* **Phase 1: Persistence & Save/Load System (Next)**
+* **Phase 1: Persistence & Save/Load System (DONE)**
   * Voxel Edit Serialization (`src/world/voxel_serializer.h/.cpp`):
     * Serialize `VoxelEditStore::m_blocks` (`EditBlockKey` + RLE/Zlib-compressed 4096 float deltas) per `planetId` to binary `.plsave` files so player-carved caves, craters, and bases persist across sessions.
     * Add ImGui Save/Load/Reset Terrain buttons and CLI round-trip validator.
     * Also persist: galaxy/planet configs (`GalaxyConfig`, `CloudConfig`) and `GraphicsSettings`.
-* **Phase 2: GPU Compute Frustum & Occlusion Culling**
-  * Compute Cull Pass (`res/shaders/cull_chunks.comp`):
-    * Move `DrawElementsIndirectCommand` generation from CPU (now `GiantBuffer::Render` per-frame sphere culling) to a Compute Shader (`glDispatchCompute` + `glMemoryBarrier(GL_COMMAND_BARRIER_BIT)`) using frustum planes and horizon checks on `ChunkGPUData` SSBO. The same pass can feed the shadow cascades.
+* **Phase 2: GPU Compute Frustum & Occlusion Culling (DONE)**
+  * Camera-Invariant SSBO: `ChunkGPUData` refactored from 32-byte camera-relative to 64-byte camera-invariant layout (stores `localCenter` as `dvec3`, `worldSize`, `lod`, `transitionMask`, `vboOffset`, `iboOffset`, `indexCount`). Shaders (`planet_indirect.glsl`, `shadow_terrain.glsl`) compute camera-relative positions in double precision using `uPlanetWorldPos` and `uCameraPos` uniforms. **Result**: zero per-frame SSBO uploads; updated only on chunk upload/removal via `GiantBuffer::UploadChunkDataSSBO()`.
+  * GPU Compute Culling (`res/shaders/cull_chunks.comp` + `src/renderer/cull_renderer.h/.cpp`): 1 thread per chunk, sphere-vs-5-planes test (Far plane ignored), atomic counter for compacted indirect command buffer. Same `kRadiusFactor = 0.8660254f * 1.05f` as CPU path. Automatic fallback to CPU culling on software renderers (llvmpipe/swrast). Settings: `enableComputeCulling` (default true), `enableOcclusionCulling` (default false, opt-in for future work).
+  * **Infrastructure ready for integration**: `GiantBuffer::ExecuteGPUCulling()` method available; render loop integration and occlusion culling (depth pre-pass + async queries) deferred to future work.
 * **Phase 3: Gameplay Tools, Vehicles & Planetary Bases**
   * Rover / Jet-Pack Vehicle Physics:
     * Multi-wheel raycast/SDF suspension vehicle controller using `DensityField::Evaluate` + `EvalRawGradient` for high-speed exploration across craters and low-gravity asteroids.

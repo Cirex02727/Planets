@@ -114,6 +114,9 @@ void Planet::ApplyCompletedJob(CompletedMeshJob& job) {
     m_failedUploads.erase(job.leaf.key);
     m_failedRounds = 0;
 
+    // Ricarica lo SSBO camera-invariante dopo l'upload del chunk
+    m_giantBuffer.UploadChunkDataSSBO();
+
     m_propScatter.SetChunkProps(job.leaf, std::move(job.props));
     m_pendingLeaves.erase(job.leaf.key);
     m_retiredDirty = true;   // la pulizia vera e propria avviene una volta per frame (Render) o a ogni Update
@@ -228,6 +231,11 @@ void Planet::CleanupRetiredChunks() {
         } else {
             ++it;
         }
+    }
+    
+    // Ricarica lo SSBO camera-invariante dopo la rimozione dei chunk ritirati
+    if (!m_retiredChunks.empty()) {
+        m_giantBuffer.UploadChunkDataSSBO();
     }
 }
 

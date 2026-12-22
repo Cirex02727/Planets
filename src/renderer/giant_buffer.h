@@ -3,6 +3,7 @@
 #include "core/types.h"
 
 #include "renderer/sub_allocator.h"
+#include "renderer/cull_renderer.h"
 
 #include <glad/glad.h>
 
@@ -68,6 +69,14 @@ public:
     // Allocazioni liberate ma ancora in attesa del fence GPU (diagnostica)
     size_t GetDeferredFreeCount() const;
 
+    // Carica i dati camera-invarianti nello SSBO (da chiamare dopo UploadChunk/RemoveChunk)
+    void UploadChunkDataSSBO();
+
+    // Esegue il frustum culling GPU (Phase 2). Ritorna true se il compute shader ha successo.
+    bool ExecuteGPUCulling(const std::array<glm::vec4, 6>& frustumPlanes,
+                           const glm::dvec3& planetWorldPos,
+                           const glm::dvec3& cameraPos);
+
 private:
     struct DeferredFree {
         BufferAllocation vertexAlloc;
@@ -103,10 +112,12 @@ private:
 
     uint32_t m_maxDrawCommands = 65536;
     std::vector<DrawElementsIndirectCommand> m_drawCommands;
-    std::vector<ChunkGPUData> m_gpuChunkData;
+    std::vector<ChunkGPUData> m_gpuChunkData;   // camera-invariante: aggiornato solo a UploadChunk/RemoveChunk
 
     std::vector<DeferredFree> m_openFrees;   // liberate dall'ultimo fence
     std::deque<FenceBatch>    m_fenceQueue;  // in ordine di creazione
+
+    CullRenderer m_cullRenderer;  // Phase 2: GPU compute culling
 };
 
 } // namespace Planets

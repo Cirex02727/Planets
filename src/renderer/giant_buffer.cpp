@@ -53,6 +53,9 @@ GiantBuffer::GiantBuffer(uint64_t totalBudgetBytes)
     m_drawCommands.reserve(m_maxDrawCommands);
     m_gpuChunkData.reserve(m_maxDrawCommands);
 
+    // 4. Phase 2: Inizializza il CullRenderer per GPU compute culling
+    m_cullRenderer.Init(m_maxDrawCommands);
+
     PL_CORE_INFO("[GiantBuffer] Allocati {:.2f} MB VRAM ({} vertici max, {} indici max)",
         static_cast<double>(vboBytes + iboBytes) / (1024.0 * 1024.0),
         m_vertexAllocator.GetTotalCapacity(),
@@ -127,6 +130,8 @@ bool GiantBuffer::UploadChunk(const OctreeLeaf& leaf,
     m_chunkIndex.emplace(leaf.key, static_cast<uint32_t>(m_slots.size()));
     m_slots.push_back(slot);
     m_slotKeys.push_back(leaf.key);
+    
+    // Marca lo SSBO come sporco: verrà ricaricato al prossimo Render
     return true;
 }
 
@@ -147,6 +152,8 @@ void GiantBuffer::RemoveChunk(const NodeKey& key) {
     m_slots.pop_back();
     m_slotKeys.pop_back();
     m_chunkIndex.erase(it);
+    
+    // Lo SSBO è sporco: verrà ricaricato al prossimo Render
 }
 
 void GiantBuffer::SealFreeBatch() {
@@ -179,20 +186,68 @@ size_t GiantBuffer::GetDeferredFreeCount() const {
     return n;
 }
 
+void GiantBuffer::UploadChunkDataSSBO() {
+    // Ricostruisce lo SSBO camera-invariante dai chunk attivi (da chiamare solo a UploadChunk/RemoveChunk)
+    m_gpuChunkData.clear();
+    m_gpuChunkData.reserve(m_slots.size());
+    
+    for (const ChunkMeshSlot& slot : m_slots) {
+        ChunkGPUData gpuData{};
+        gpuData.localCenter    = slot.localCenter;
+        gpuData.worldSize      = static_cast<float>(slot.worldSize);
+        gpuData.lod            = slot.lod;
+        gpuData.transitionMask = slot.transitionMask;
+        gpuData.vboOffset      = slot.vertexAlloc.offset;
+        gpuData.iboOffset      = slot.indexAlloc.offset;
+        gpuData.indexCount     = slot.indexAlloc.count;
+        gpuData._pad0          = 0;
+        m_gpuChunkData.push_back(gpuData);
+    }
+    
+    if (!m_gpuChunkData.empty()) {
+        glNamedBufferSubData(m_chunkDataSSBO, 0,
+            m_gpuChunkData.size() * sizeof(ChunkGPUData), m_gpuChunkData.data());
+    }
+}
+
+bool GiantBuffer::ExecuteGPUCulling(const std::array<glm::vec4, 6>& frustumPlanes,
+                                    const glm::dvec3& planetWorldPos,
+                                    const glm::dvec3& cameraPos) {
+    if (m_slots.empty()) return false;
+
+    // Bind dello SSBO camera-invariante (binding 0)
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_chunkDataSSBO);
+
+    // Esegue il culling GPU
+    int drawCount = m_cullRenderer.ExecuteCulling(frustumPlanes, planetWorldPos, cameraPos, 
+                                                   static_cast<uint32_t>(m_slots.size()));
+    
+    if (drawCount < 0) {
+        // Compute shader non disponibile: fallback CPU richiesto
+        return false;
+    }
+
+    m_lastDrawnChunks = static_cast<size_t>(drawCount);
+    return true;
+}
+
 void GiantBuffer::Render(const glm::dvec3& planetWorldPos, const glm::dvec3& globalCameraPos,
                          const std::array<glm::vec4, 6>* frustumPlanes) {
     m_lastDrawnChunks = 0;
     if (m_slots.empty()) return;
 
+    // Lo SSBO è camera-invariante: è già stato caricato da UploadChunkDataSSBO (a UploadChunk/RemoveChunk)
+    // Ora costruiamo solo i draw command (camera-relative, per il frustum culling CPU)
     m_drawCommands.clear();
-    m_gpuChunkData.clear();
 
     const glm::dvec3 planetRelToCam = planetWorldPos - globalCameraPos;   // una sola sottrazione double per frame
     constexpr float kRadiusFactor = 0.8660254f * 1.05f;                   // sqrt(3)/2 con 5% di margine
 
     uint32_t instanceIdx = 0;
-    for (const ChunkMeshSlot& slot : m_slots) {
+    for (uint32_t slotIdx = 0; slotIdx < m_slots.size(); ++slotIdx) {
         if (instanceIdx >= m_maxDrawCommands) break;
+
+        const ChunkMeshSlot& slot = m_slots[slotIdx];
 
         // Posizione camera-relative in double -> float (zero jitter a 100.000 km)
         const glm::dvec3 relCenterD = planetRelToCam + slot.localCenter;
@@ -208,32 +263,23 @@ void GiantBuffer::Render(const glm::dvec3& planetWorldPos, const glm::dvec3& glo
             if (outside) continue;
         }
 
-        const glm::vec3 relMinCorner = glm::vec3(relCenterD - glm::dvec3(slot.worldSize * 0.5));
-
         DrawElementsIndirectCommand cmd{};
         cmd.count         = slot.indexAlloc.count;
         cmd.instanceCount = 1;
         cmd.firstIndex    = slot.indexAlloc.offset;
         cmd.baseVertex    = static_cast<int32_t>(slot.vertexAlloc.offset);
-        cmd.baseInstance  = instanceIdx;
+        cmd.baseInstance  = slotIdx;   // indice nello SSBO camera-invariante (non più compatto)
+
         m_drawCommands.push_back(cmd);
-
-        ChunkGPUData gpuData{};
-        gpuData.offsetAndScale = glm::vec4(relMinCorner, static_cast<float>(slot.worldSize));
-        gpuData.lod            = slot.lod;
-        gpuData.transitionMask = slot.transitionMask;
-        m_gpuChunkData.push_back(gpuData);
-
         instanceIdx++;
     }
 
     m_lastDrawnChunks = m_drawCommands.size();
     if (m_drawCommands.empty()) return;
 
+    // Carica solo i draw command (l'SSBO camera-invariante è già stato caricato da UploadChunkDataSSBO)
     glNamedBufferSubData(m_indirectBuffer, 0,
         m_drawCommands.size() * sizeof(DrawElementsIndirectCommand), m_drawCommands.data());
-    glNamedBufferSubData(m_chunkDataSSBO, 0,
-        m_gpuChunkData.size() * sizeof(ChunkGPUData), m_gpuChunkData.data());
 
     glBindVertexArray(m_vao);
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
@@ -258,15 +304,17 @@ void GiantBuffer::RenderShadowCascade(const glm::dvec3& planetWorldPos,
                                       const glm::vec3& cascadeMaxLS) {
     if (m_slots.empty()) return;
 
+    // Lo SSBO è camera-invariante: è già stato caricato da UploadChunkDataSSBO
     m_drawCommands.clear();
-    m_gpuChunkData.clear();
 
     const glm::dvec3 planetRelToCam = planetWorldPos - globalCameraPos;
     constexpr float kRadiusFactor = 0.8660254f * 1.05f;
 
     uint32_t instanceIdx = 0;
-    for (const ChunkMeshSlot& slot : m_slots) {
+    for (uint32_t slotIdx = 0; slotIdx < m_slots.size(); ++slotIdx) {
         if (instanceIdx >= m_maxDrawCommands) break;
+
+        const ChunkMeshSlot& slot = m_slots[slotIdx];
 
         // Culling rapido: solo chunk entro 1.5 km dalla camera possono proiettare ombre nelle cascade
         const glm::dvec3 relCenterD = planetRelToCam + slot.localCenter;
@@ -284,31 +332,22 @@ void GiantBuffer::RenderShadowCascade(const glm::dvec3& planetWorldPos,
             continue;
         }
 
-        const glm::vec3 relMinCorner = glm::vec3(relCenterD - glm::dvec3(slot.worldSize * 0.5));
-
         DrawElementsIndirectCommand cmd{};
         cmd.count         = slot.indexAlloc.count;
         cmd.instanceCount = 1;
         cmd.firstIndex    = slot.indexAlloc.offset;
         cmd.baseVertex    = static_cast<int32_t>(slot.vertexAlloc.offset);
-        cmd.baseInstance  = instanceIdx;
+        cmd.baseInstance  = slotIdx;   // indice nello SSBO camera-invariante (non più compatto)
+
         m_drawCommands.push_back(cmd);
-
-        ChunkGPUData gpuData{};
-        gpuData.offsetAndScale = glm::vec4(relMinCorner, static_cast<float>(slot.worldSize));
-        gpuData.lod            = slot.lod;
-        gpuData.transitionMask = slot.transitionMask;
-        m_gpuChunkData.push_back(gpuData);
-
         instanceIdx++;
     }
 
     if (m_drawCommands.empty()) return;
 
+    // Carica solo i draw command (l'SSBO camera-invariante è già stato caricato)
     glNamedBufferSubData(m_indirectBuffer, 0,
         m_drawCommands.size() * sizeof(DrawElementsIndirectCommand), m_drawCommands.data());
-    glNamedBufferSubData(m_chunkDataSSBO, 0,
-        m_gpuChunkData.size() * sizeof(ChunkGPUData), m_gpuChunkData.data());
 
     glBindVertexArray(m_vao);
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);

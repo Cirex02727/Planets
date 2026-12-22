@@ -31,6 +31,7 @@ public:
     void SetFloat2(const std::string& name, const glm::vec2& value);
     void SetFloat3(const std::string& name, const glm::vec3& value);
     void SetFloat4(const std::string& name, const glm::vec4& value);
+    void SetDouble3(const std::string& name, const glm::dvec3& value);
     void SetMat3(const std::string& name, const glm::mat3& matrix);
     void SetMat4(const std::string& name, const glm::mat4& matrix);
 

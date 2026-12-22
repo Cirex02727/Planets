@@ -222,6 +222,12 @@ void Shader::SetFloat4(const std::string& name, const glm::vec4& value) {
     else { Bind(); glUniform4f(loc, value.x, value.y, value.z, value.w); }
 }
 
+void Shader::SetDouble3(const std::string& name, const glm::dvec3& value) {
+    GLint loc = GetUniformLocation(name);
+    if (GLAD_GL_VERSION_4_5) glProgramUniform3d(m_RendererID, loc, value.x, value.y, value.z);
+    else { Bind(); glUniform3d(loc, value.x, value.y, value.z); }
+}
+
 void Shader::SetMat3(const std::string& name, const glm::mat3& matrix) {
     GLint loc = GetUniformLocation(name);
     if (GLAD_GL_VERSION_4_5) glProgramUniformMatrix3fv(m_RendererID, loc, 1, GL_FALSE, glm::value_ptr(matrix));

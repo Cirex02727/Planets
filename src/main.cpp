@@ -725,6 +725,9 @@ int main(int argc, char** argv)
 				    static_cast<float>(std::fmod(std::fmod(camPosD.y, 65536.0) + 65536.0, 65536.0)),
 				    static_cast<float>(std::fmod(std::fmod(camPosD.z, 65536.0) + 65536.0, 65536.0)));
 				planetShader.SetFloat3("uWorldAnchor", worldAnchor);
+				
+				// Uniform per SSBO camera-invariante (doubles per precisione 1e8 m)
+				planetShader.SetDouble3("uCameraPos", camPosD);
 
 				for (auto& planet : planets) {
 					const auto& pcfg = planet->GetConfig();
@@ -733,6 +736,7 @@ int main(int argc, char** argv)
 					planetShader.SetFloat("uPlanetRadius", pRadius);
 					planetShader.SetFloat("uAtmoRadius", pcfg.hasAtmosphere ? pRadius * (1.0f + pcfg.atmosphereHeightRatio) : 0.0f);
 					planetShader.SetFloat3("uRayleighColor", pcfg.rayleighColor);
+					planetShader.SetDouble3("uPlanetWorldPos", pcfg.worldPosition);
 					if (!skipPass("terrain")) planet->Render(camera, gfxSettings.enableCulling);
 				}
 				planetShader.Unbind();

@@ -65,6 +65,8 @@ struct GraphicsSettings {
     // --- Performance & Rendering ---
     float  renderScale        = 1.0f; // 0.25x (downsampling estremo) .. 2.00x (supersampling)
     bool   enableCulling      = true;
+    bool   enableComputeCulling = true;  // GPU compute shader per frustum culling (Phase 2)
+    bool   enableOcclusionCulling = false; // Occlusion culling GPU (Phase 2, opt-in)
     bool   showProps          = true;
     float  lodDistanceBias    = 3.8f;
     int    maxUploadsPerFrame = 48;

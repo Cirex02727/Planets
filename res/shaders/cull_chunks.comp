@@ -1,0 +1,92 @@
+#type compute
+#version 450 core
+
+// Compute shader per frustum culling GPU (Phase 2)
+// Input: ChunkGPUData camera-invarianti + 6 piani frustum (camera-relative)
+// Output: DrawElementsIndirectCommand compattati (atomic counter)
+
+struct ChunkGPUData {
+    dvec3 localCenter;
+    float worldSize;
+    uint lod;
+    uint transitionMask;
+    uint vboOffset;
+    uint iboOffset;
+    uint indexCount;
+    uint _pad0;
+};
+
+struct DrawElementsIndirectCommand {
+    uint count;
+    uint instanceCount;
+    uint firstIndex;
+    int  baseVertex;
+    uint baseInstance;
+};
+
+layout(std430, binding = 0) readonly buffer ChunkBuffer {
+    ChunkGPUData chunks[];
+};
+
+layout(std430, binding = 1) writeonly buffer IndirectBuffer {
+    DrawElementsIndirectCommand commands[];
+};
+
+layout(std430, binding = 2) buffer CounterBuffer {
+    uint drawCounter;
+};
+
+// 6 piani frustum (camera-relative, da Camera::GetOriginFrustumPlanes())
+// Piani 0-4: Left, Right, Bottom, Top, Near (Far ignorato: all'infinito)
+layout(std140, binding = 0) uniform FrustumPlanes {
+    vec4 planes[6];
+} frustum;
+
+// Posizioni mondo per ricalcolo camera-relative in double
+layout(std140, binding = 1) uniform WorldData {
+    dvec3 planetWorldPos;
+    dvec3 cameraPos;
+} world;
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+void main() {
+    uint chunkIdx = gl_GlobalInvocationID.x;
+    if (chunkIdx >= chunks.length()) return;
+
+    ChunkGPUData chunk = chunks[chunkIdx];
+
+    // Ricalcola la posizione camera-relative in double (invariante 1: floating origin)
+    dvec3 worldPos = world.planetWorldPos + chunk.localCenter;
+    dvec3 relCenterD = worldPos - world.cameraPos;
+    vec3 relCenter = vec3(relCenterD);
+
+    // Test sfera-vs-5 piani (Far ignorato, stesso kRadiusFactor di GiantBuffer::Render)
+    const float kRadiusFactor = 0.8660254f * 1.05f;  // sqrt(3)/2 con 5% di margine
+    float radius = chunk.worldSize * kRadiusFactor;
+
+    bool outside = false;
+    for (int i = 0; i < 5; ++i) {  // piano Far (5) all'infinito: ignorato
+        vec4 plane = frustum.planes[i];
+        float dist = dot(plane.xyz, relCenter) + plane.w;
+        if (dist < -radius) {
+            outside = true;
+            break;
+        }
+    }
+
+    if (outside) return;
+
+    // Chunk visibile: scrivi comando indiretto con atomic counter
+    uint cmdIdx = atomicAdd(drawCounter, 1);
+    if (cmdIdx >= commands.length()) return;  // overflow safety
+
+    DrawElementsIndirectCommand cmd;
+    cmd.count = chunk.indexCount;
+    cmd.instanceCount = 1;
+    cmd.firstIndex = chunk.iboOffset;
+    cmd.baseVertex = int(chunk.vboOffset);
+    cmd.baseInstance = chunkIdx;  // indice nello SSBO camera-invariante
+
+    commands[cmdIdx] = cmd;
+}

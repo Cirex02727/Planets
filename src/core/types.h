@@ -81,15 +81,20 @@ struct DrawElementsIndirectCommand {
 };
 static_assert(sizeof(DrawElementsIndirectCommand) == 20, "DrawElementsIndirectCommand deve essere 20 byte!");
 
-// Dati per-chunk passati allo shader tramite SSBO (allineamento std430 a 16 byte)
+// Dati per-chunk camera-invarianti passati allo shader tramite SSBO (allineamento std430 a 64 byte).
+// Camera-invariante = non cambia tra i frame (solo a UploadChunk/RemoveChunk): zero upload per frame.
+// Il vertex shader ricalcola la posizione camera-relative in double da uPlanetWorldPos/uCameraPos.
 struct alignas(16) ChunkGPUData {
-    glm::vec4 offsetAndScale; // xyz = posizione relativa alla camera (float), w = worldSize (lato chunk in metri)
-    uint32_t  lod;
-    uint32_t  transitionMask;
-    uint32_t  _pad0;
-    uint32_t  _pad1;
+    glm::dvec3 localCenter;   // posizione locale al pianeta (dvec3 obbligatorio: 1e8 m, invariante 1)
+    float      worldSize;     // lato chunk in metri
+    uint32_t   lod;
+    uint32_t   transitionMask;
+    uint32_t   vboOffset;     // offset nel VBO gigante (in elementi PackedVertex)
+    uint32_t   iboOffset;     // offset nell'IBO gigante (in elementi uint32)
+    uint32_t   indexCount;    // numero di indici da disegnare
+    uint32_t   _pad0;
 };
-static_assert(sizeof(ChunkGPUData) == 32, "ChunkGPUData deve essere allineato a 32 byte!");
+static_assert(sizeof(ChunkGPUData) == 64, "ChunkGPUData deve essere allineato a 64 byte!");
 
 } // namespace Planets
 

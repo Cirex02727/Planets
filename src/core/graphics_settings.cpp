@@ -362,6 +362,8 @@ bool GraphicsSettings::SaveToFile(const std::string& filepath) const {
 	out << "propDensityScale=" << propDensityScale << "\n";
 	out << "simpleTerrainShading=" << (simpleTerrainShading ? 1 : 0) << "\n";
 	out << "enableCulling=" << (enableCulling ? 1 : 0) << "\n";
+	out << "enableComputeCulling=" << (enableComputeCulling ? 1 : 0) << "\n";
+	out << "enableOcclusionCulling=" << (enableOcclusionCulling ? 1 : 0) << "\n";
 	out << "showProps=" << (showProps ? 1 : 0) << "\n";
 	out << "lodDistanceBias=" << lodDistanceBias << "\n";
 	out << "maxUploadsPerFrame=" << maxUploadsPerFrame << "\n";
@@ -448,6 +450,10 @@ bool GraphicsSettings::LoadFromFile(const std::string& filepath) {
                 simpleTerrainShading = (std::stoi(val) != 0);
             } else if (key == "enableCulling") {
 				enableCulling = (std::stoi(val) != 0);
+			} else if (key == "enableComputeCulling") {
+				enableComputeCulling = (std::stoi(val) != 0);
+			} else if (key == "enableOcclusionCulling") {
+				enableOcclusionCulling = (std::stoi(val) != 0);
 			} else if (key == "showProps") {
 				showProps = (std::stoi(val) != 0);
 			} else if (key == "lodDistanceBias") {
