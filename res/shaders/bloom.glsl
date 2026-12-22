@@ -25,6 +25,7 @@ uniform float uDeltaTime;
 uniform float uKey;          // grigio medio target
 uniform float uExpMin;
 uniform float uExpMax;
+uniform int   uGrid;         // lato della griglia di campioni per l'auto-esposizione (8 = livello bloom, 12 = HDR diretto)
 
 vec3 S(vec2 uv) { return min(texture(uSource, uv).rgb, vec3(64.0)); }
 float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -101,11 +102,12 @@ void main() {
         // Luminanza media logaritmica (pesata verso il centro) sul livello piu' piccolo della catena bloom
         float sumLog = 0.0;
         float sumW = 0.0;
-        for (int y = 0; y < 8; ++y) {
-            for (int x = 0; x < 8; ++x) {
-                vec2 uv = (vec2(float(x), float(y)) + 0.5) / 8.0;
+        float gridF = float(uGrid);
+        for (int y = 0; y < uGrid; ++y) {
+            for (int x = 0; x < uGrid; ++x) {
+                vec2 uv = (vec2(float(x), float(y)) + 0.5) / gridF;
                 float w = 1.0 - 0.6 * length(uv - 0.5) * 1.414;
-                float lum = Luma(texture(uSource, uv).rgb);
+                float lum = Luma(min(texture(uSource, uv).rgb, vec3(64.0)));
                 sumLog += w * log2(lum + 1e-4);
                 sumW += w;
             }

@@ -15,6 +15,7 @@ struct PostProcessSettings {
     float bloomRadius       = 1.0f;   // raggio del filtro tent in upsample
     float exposure          = 0.95f;  // esposizione manuale (moltiplica quella automatica)
     bool  autoExposure      = true;
+    bool  fastExposure      = false;  // auto-esposizione leggera: campiona l'HDR senza costruire la catena bloom
     float autoExposureKey   = 0.18f;  // grigio medio target
     float exposureMin       = 0.5f;
     float exposureMax       = 4.0f;

@@ -1,4 +1,5 @@
 #include "plpch.h"
+#include <fstream>
 #include "renderer/graphics_validator.h"
 
 #include "core/graphics_settings.h"
@@ -84,10 +85,50 @@ bool GraphicsValidator::RunFullReport(const std::filesystem::path& tempDir) {
         GraphicsSettings softAuto;
         softAuto.DetectAutoPreset("llvmpipe (LLVM 15.0.7, 256 bits)", false);
         if (!check(softAuto.renderScale <= 0.5f + 1e-4f, "Su rendering software la Render Scale deve essere 0.5")) return false;
+        if (!check(softAuto.preset == QualityPreset::Minimal, "Su rendering software il preset automatico deve essere Minimal")) return false;
+
+        // Preset Minimal: deve togliere tutto il lavoro per-pixel costoso e salvarsi/caricarsi correttamente
+        GraphicsSettings minimal;
+        minimal.ApplyPreset(QualityPreset::Minimal, true);
+        if (!check(minimal.shadows == QualityLevel::Off && minimal.ssao == QualityLevel::Off &&
+                   minimal.clouds == CloudQuality::Off && minimal.antiAliasing == AntiAliasingMode::Off,
+                   "Minimal: ombre/AO/nuvole/AA devono essere Off")) return false;
+        if (!check(!minimal.enableBloom && !minimal.godRays && !minimal.lensFlare, "Minimal: niente bloom/god rays/lens flare")) return false;
+        if (!check(minimal.autoExposure && minimal.fastExposure, "Minimal: auto-esposizione attiva ma in versione leggera")) return false;
+        if (!check(!minimal.starfield && !minimal.galaxies, "Minimal: nessuna passata cielo")) return false;
+        if (!check(minimal.simpleTerrainShading && minimal.propDensityScale < 0.5f && minimal.renderScale <= 0.5f + 1e-4f,
+                   "Minimal: shading semplice, props diradati, Render Scale <= 0.5")) return false;
+        GraphicsSettings low;
+        low.ApplyPreset(QualityPreset::Low, true);
+        if (!check(!low.simpleTerrainShading && !low.fastExposure && low.propDensityScale > 0.99f,
+                   "Low non deve ereditare le semplificazioni di Minimal")) return false;
+
+        const std::string minIni = (tempDir / "planets_graphics_validator_min.ini").string();
+        if (!check(minimal.SaveToFile(minIni), "Salvataggio INI (Minimal) fallito")) return false;
+        GraphicsSettings minLoaded;
+        if (!check(minLoaded.LoadFromFile(minIni), "Caricamento INI (Minimal) fallito")) return false;
+        if (!check(minLoaded.preset == QualityPreset::Minimal && minLoaded.fastExposure && minLoaded.simpleTerrainShading &&
+                   std::abs(minLoaded.propDensityScale - minimal.propDensityScale) < 1e-4f,
+                   "Preset Minimal e nuove chiavi non preservati dall'INI")) return false;
+        std::filesystem::remove(minIni, ec);
+
+        // Compatibilita': un settings.ini salvato PRIMA di Minimal (preset=0 -> Low) deve restare Low
+        {
+            const std::string oldIni = (tempDir / "planets_graphics_validator_old.ini").string();
+            { std::ofstream o(oldIni, std::ios::trunc); o << "[General]\npreset=0\n"; }
+            GraphicsSettings oldLoaded;
+            if (!check(oldLoaded.LoadFromFile(oldIni) && oldLoaded.preset == QualityPreset::Low,
+                       "Un vecchio settings.ini con preset=0 deve restare Low")) return false;
+            std::filesystem::remove(oldIni, ec);
+        }
+
+        GraphicsSettings autoSoft;
+        autoSoft.DetectAutoPreset("llvmpipe (LLVM 15.0.7)", true);
+        if (!check(autoSoft.preset == QualityPreset::Minimal, "Auto-Preset Minimal su llvmpipe fallito")) return false;
 
         GraphicsSettings autoLow;
-        autoLow.DetectAutoPreset("llvmpipe (LLVM 15.0.7)", true);
-        if (!check(autoLow.preset == QualityPreset::Low, "Auto-Preset Low su llvmpipe fallito")) return false;
+        autoLow.DetectAutoPreset("Intel(R) UHD Graphics 620", true);
+        if (!check(autoLow.preset == QualityPreset::Low, "Auto-Preset Low su GPU integrata con CPU debole fallito")) return false;
 
         GraphicsSettings autoUltra;
         autoUltra.DetectAutoPreset("NVIDIA GeForce RTX 4080", false);

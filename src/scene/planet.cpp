@@ -257,8 +257,11 @@ void Planet::RenderProps(const Camera& camera,
                          bool flashlightOn,
                          float flashlightIntensity,
                          const ShadowRenderer* shadowRenderer,
-                         float propMaxDistance) {
-    m_propScatter.Render(m_config, camera, sunDir, flashlightOn, flashlightIntensity, shadowRenderer, propMaxDistance);
+                         float propMaxDistance,
+                         float propDensityScale,
+                         bool simpleShading) {
+    m_propScatter.Render(m_config, camera, sunDir, flashlightOn, flashlightIntensity, shadowRenderer, propMaxDistance,
+                         propDensityScale, simpleShading);
 }
 
 void Planet::RenderShadowCascade(const Camera& camera,

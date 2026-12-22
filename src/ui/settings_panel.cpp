@@ -24,10 +24,17 @@ SettingsPanelResult SettingsPanel::Render(GraphicsSettings& settings,
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140.0f);
 
-    const char* presetItems[] = { "Low", "Medium", "High", "Ultra", "Custom" };
-    int currentPresetIdx = static_cast<int>(settings.preset);
-    if (ImGui::Combo("##QualityPreset", &currentPresetIdx, presetItems, 5)) {
-        const auto chosen = static_cast<QualityPreset>(currentPresetIdx);
+    // Ordine nel menu (dal piu' leggero al piu' pesante) != valori dell'enum (Minimal e' stato aggiunto in fondo
+    // per non invalidare i settings.ini gia' salvati)
+    const char* presetItems[] = { "Minimal", "Low", "Medium", "High", "Ultra", "Custom" };
+    const QualityPreset presetOrder[] = { QualityPreset::Minimal, QualityPreset::Low, QualityPreset::Medium,
+                                          QualityPreset::High, QualityPreset::Ultra, QualityPreset::Custom };
+    int currentPresetIdx = 5;
+    for (int i = 0; i < 6; ++i) {
+        if (presetOrder[i] == settings.preset) currentPresetIdx = i;
+    }
+    if (ImGui::Combo("##QualityPreset", &currentPresetIdx, presetItems, 6)) {
+        const QualityPreset chosen = presetOrder[currentPresetIdx];
         if (chosen != QualityPreset::Custom) {
             const float prevLod = settings.lodDistanceBias;
             settings.ApplyPreset(chosen, isLowEndHardware);
@@ -188,7 +195,7 @@ SettingsPanelResult SettingsPanel::Render(GraphicsSettings& settings,
             const char* scaleMode = (settings.renderScale < 0.99f)
                 ? "Downsampling"
                 : ((settings.renderScale > 1.01f) ? "Supersampling" : "Native");
-            if (ImGui::SliderFloat("Render Scale", &settings.renderScale, 0.50f, 2.00f, "%.2fx")) {
+            if (ImGui::SliderFloat("Render Scale", &settings.renderScale, 0.25f, 2.00f, "%.2fx")) {
                 settings.renderScale = std::round(settings.renderScale * 20.0f) / 20.0f; // Step 0.05x
                 changed = true;
             }
@@ -197,6 +204,20 @@ SettingsPanelResult SettingsPanel::Render(GraphicsSettings& settings,
             }
             ImGui::SameLine();
             ImGui::TextDisabled("(%s)", scaleMode);
+
+            changed |= ImGui::SliderFloat("Prop Density", &settings.propDensityScale, 0.0f, 1.0f, "%.2f");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Frazione di alberi/rocce mostrata (sono sempre gli stessi: nessun 'swimming')");
+            }
+            changed |= ImGui::Checkbox("Fast Auto-Exposure", &settings.fastExposure);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Auto-esposizione leggera senza la catena bloom (molto piu' veloce senza GPU)");
+            }
+            ImGui::SameLine();
+            changed |= ImGui::Checkbox("Simple Terrain Shading", &settings.simpleTerrainShading);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Terreno senza micro-dettaglio procedurale e con atmosfera semplificata");
+            }
 
             changed |= ImGui::Checkbox("Frustum + Horizon Culling", &settings.enableCulling);
             changed |= ImGui::Checkbox("World-Anchored Props Scatter", &settings.showProps);
@@ -216,7 +237,7 @@ SettingsPanelResult SettingsPanel::Render(GraphicsSettings& settings,
             ImGui::Separator();
             if (IsSoftwareRenderer(glRenderer)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.3f, 1.0f),
-                                   "ATTENZIONE: rendering software (nessuna GPU). Usa preset Low e Render Scale 0.5.");
+                                   "ATTENZIONE: rendering software (nessuna GPU). Usa il preset Minimal.");
             }
             ImGui::TextDisabled("Hardware: %s | Profilo CPU: %s",
                                 glRenderer.c_str(),

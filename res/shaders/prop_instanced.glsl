@@ -50,6 +50,7 @@ in vec3 vRelPos;
 in float vEmissive;
 
 uniform vec3  uSunDir;
+uniform int   uSimpleShading;     // 1 = preset Minimal (atmosfera/speculare semplificati)
 uniform vec3  uCamForward;
 uniform int   uFlashlightOn;
 uniform float uFlashlightIntensity;
@@ -151,9 +152,18 @@ void main() {
     vec3 up = normalize(fromCenter);
     bool hasAtmo = uAtmoRadius > 0.0;
 
-    vec3 linearAlbedo = pow(max(vColor, vec3(0.0)), vec3(2.2));
+    vec3 cVal = max(vColor, vec3(0.0));
+    vec3 linearAlbedo = (uSimpleShading != 0) ? cVal * cVal : pow(cVal, vec3(2.2));
 
-    vec3 sunTrans = hasAtmo ? SunTransmittance(fromCenter, sunDir) : vec3(1.0);
+    vec3 sunTrans = vec3(1.0);
+    if (hasAtmo) {
+        if (uSimpleShading != 0) {
+            float e = max(dot(up, sunDir), 0.0);
+            sunTrans = exp(-vec3(0.03, 0.06, 0.125) / (e + 0.08));
+        } else {
+            sunTrans = SunTransmittance(fromCenter, sunDir);
+        }
+    }
     vec3 sunColor = vec3(1.0, 0.97, 0.92) * sunTrans;
 
     // Wrap lighting: foglie/alberi non diventano mai completamente neri sul lato in ombra
@@ -170,7 +180,7 @@ void main() {
     float hemi = 0.55 + 0.45 * dot(N, up);
 
     vec3 halfVec = normalize(sunDir + viewDir);
-    float spec = pow(max(dot(N, halfVec), 0.0), 32.0) * (vEmissive > 0.1 ? 0.35 : 0.06) * dayMask;
+    float spec = (uSimpleShading != 0) ? 0.0 : pow(max(dot(N, halfVec), 0.0), 32.0) * (vEmissive > 0.1 ? 0.35 : 0.06) * dayMask;
 
     vec3 emissiveGlow = linearAlbedo * (vEmissive * 0.85);
     vec3 lit = linearAlbedo * (sunColor * ndotl * 0.95 + skyAmbient * hemi) + sunColor * spec + emissiveGlow;

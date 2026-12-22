@@ -45,7 +45,9 @@ public:
                 bool flashlightOn,
                 float flashlightIntensity,
                 const ShadowRenderer* shadowRenderer = nullptr,
-                float maxDrawDistance = 240.0f);
+                float maxDrawDistance = 240.0f,
+                float densityScale = 1.0f,
+                bool simpleShading = false);
 
     void RenderShadow(const PlanetConfig& planetConfig,
                       const Camera& camera,
@@ -79,6 +81,7 @@ private:
     GLuint m_instanceVbo = 0;
     size_t m_lastDrawnInstances = 0;
     float  m_maxDrawDistance = 240.0f;
+    float  m_densityScale = 1.0f;
     size_t m_instanceCapacity = 0;
 
     std::vector<PropInstanceGPU> m_rockBatch;

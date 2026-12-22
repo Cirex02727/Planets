@@ -98,7 +98,8 @@ void PostProcessRenderer::Execute(const Framebuffer& hdrSource,
 
     const bool sunEffectActive = (settings.sunVisibility > 0.001f) &&
                                  (settings.enableGodRays || settings.enableLensFlare);
-    const bool needBloomChain = settings.enableBloom || settings.autoExposure || sunEffectActive;
+    // Con fastExposure l'auto-esposizione NON richiede la catena bloom (prefilter 13-tap + 6 downsample a risoluzione piena)
+    const bool needBloomChain = settings.enableBloom || (settings.autoExposure && !settings.fastExposure) || sunEffectActive;
 
     if (needBloomChain) {
         m_bloom.Bind();
@@ -134,6 +135,7 @@ void PostProcessRenderer::Execute(const Framebuffer& hdrSource,
             glBindTextureUnit(0, m_levels[m_levelCount - 1].tex);
             glBindTextureUnit(1, m_expTex[readIdx]);
             m_bloom.SetInt("uMode", 3);
+            m_bloom.SetInt("uGrid", 8);
             m_bloom.SetFloat("uDeltaTime", std::clamp(settings.deltaTime, 0.0005f, 0.25f));
             m_bloom.SetFloat("uKey", settings.autoExposureKey);
             m_bloom.SetFloat("uExpMin", settings.exposureMin);
@@ -158,6 +160,28 @@ void PostProcessRenderer::Execute(const Framebuffer& hdrSource,
             }
             glDisable(GL_BLEND);
         }
+        m_bloom.Unbind();
+    }
+
+    // 3b. Auto-esposizione leggera: una sola passata 1x1 che campiona 144 punti dell'HDR (nessuna catena bloom)
+    if (!needBloomChain && settings.autoExposure) {
+        const int readIdx = m_expIdx;
+        const int writeIdx = 1 - m_expIdx;
+        m_bloom.Bind();
+        m_bloom.SetInt("uSource", 0);
+        m_bloom.SetInt("uPrev", 1);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_expFbo[writeIdx]);
+        glViewport(0, 0, 1, 1);
+        glBindTextureUnit(0, sceneColorTex);
+        glBindTextureUnit(1, m_expTex[readIdx]);
+        m_bloom.SetInt("uMode", 3);
+        m_bloom.SetInt("uGrid", 12);
+        m_bloom.SetFloat("uDeltaTime", std::clamp(settings.deltaTime, 0.0005f, 0.25f));
+        m_bloom.SetFloat("uKey", settings.autoExposureKey);
+        m_bloom.SetFloat("uExpMin", settings.exposureMin);
+        m_bloom.SetFloat("uExpMax", settings.exposureMax);
+        DrawFullscreen();
+        m_expIdx = writeIdx;
         m_bloom.Unbind();
     }
 

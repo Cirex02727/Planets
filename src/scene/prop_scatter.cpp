@@ -18,10 +18,10 @@ constexpr float kPropFullDist   = 35.0f;
 constexpr float kPropFarDist    = 160.0f;
 constexpr float kPropFarFraction = 0.12f;
 
-inline bool PropVisibleAtDistance(float lodRank, double distSq, float maxDist) {
+inline bool PropVisibleAtDistance(float lodRank, double distSq, float maxDist, float densityScale) {
 	const float dist = static_cast<float>(std::sqrt(distSq));
 	if (dist >= maxDist) return false;
-	if (dist <= kPropFullDist) return true;
+	if (dist <= kPropFullDist) return lodRank < densityScale;
 	float fraction;
 	if (dist <= kPropFarDist) {
 		const float t = (dist - kPropFullDist) / (kPropFarDist - kPropFullDist);
@@ -30,7 +30,7 @@ inline bool PropVisibleAtDistance(float lodRank, double distSq, float maxDist) {
 		const float t = (dist - kPropFarDist) / std::max(maxDist - kPropFarDist, 1.0f);
 		fraction = kPropFarFraction * (1.0f - t);
 	}
-	return lodRank < fraction;
+	return lodRank < fraction * densityScale;
 }
 }
 
@@ -279,8 +279,11 @@ void PropScatterSystem::Render(const PlanetConfig& planetConfig,
                                bool flashlightOn,
                                float flashlightIntensity,
                                const ShadowRenderer* shadowRenderer,
-                               float maxDrawDistance) {
+                               float maxDrawDistance,
+                               float densityScale,
+                               bool simpleShading) {
 	m_lastDrawnInstances = 0;
+	m_densityScale = std::clamp(densityScale, 0.0f, 1.0f);
 	m_maxDrawDistance = std::max(maxDrawDistance, 40.0f);
 	if (m_chunkProps.empty()) return;
 	m_rockBatch.clear();
@@ -304,7 +307,7 @@ void PropScatterSystem::Render(const PlanetConfig& planetConfig,
 			const glm::dvec3 relD = planetRelToCam + inst.localPlanetPos;
 			const double distSq = glm::dot(relD, relD);
 			if (distSq > kMaxDistSq) continue;
-			if (!PropVisibleAtDistance(inst.lodRank, distSq, static_cast<float>(kMaxDist))) continue;
+			if (!PropVisibleAtDistance(inst.lodRank, distSq, static_cast<float>(kMaxDist), m_densityScale)) continue;
 			PropInstanceGPU gpu{};
 			gpu.relPos   = glm::vec3(relD);
 			gpu.scale    = inst.scale;
@@ -358,6 +361,7 @@ void PropScatterSystem::Render(const PlanetConfig& planetConfig,
 	m_shader.Bind();
 	m_shader.SetMat4("uViewProj", camera.GetOriginViewProjectionMatrix());
 	m_shader.SetFloat3("uSunDir", glm::normalize(sunDir));
+	m_shader.SetInt("uSimpleShading", simpleShading ? 1 : 0);
 	m_shader.SetFloat3("uCamForward", glm::normalize(camera.GetForward()));
 	m_shader.SetInt("uFlashlightOn", flashlightOn ? 1 : 0);
 	m_shader.SetFloat("uFlashlightIntensity", flashlightIntensity);
@@ -426,7 +430,7 @@ void PropScatterSystem::RenderShadow(const PlanetConfig& planetConfig,
 			const glm::dvec3 relD = planetRelToCam + inst.localPlanetPos;
 			const double distSq = glm::dot(relD, relD);
 			if (distSq > kMaxShadowDistSq) continue;
-			if (!PropVisibleAtDistance(inst.lodRank, distSq, static_cast<float>(kMaxShadowDist))) continue;
+			if (!PropVisibleAtDistance(inst.lodRank, distSq, static_cast<float>(kMaxShadowDist), m_densityScale)) continue;
 
 			PropInstanceGPU gpu{};
 			gpu.relPos   = glm::vec3(relD);

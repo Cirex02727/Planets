@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 
@@ -168,6 +169,30 @@ int main(int argc, char** argv)
 				PL_CORE_WARN("[Render] Preset '{}' troppo pesante per il rendering software: applico il preset automatico (Low).",
 				             Planets::ToString(gfxSettings.preset));
 				gfxSettings.DetectAutoPreset(glRendererStr, lowEnd);
+			}
+		}
+
+		// Override da riga di comando (benchmark/diagnosi, NON salvati su settings.ini):
+		//   --preset <Minimal|Low|Medium|High|Ultra>   --set chiave=valore (ripetibile, stesse chiavi di settings.ini)
+		{
+			std::string overrides;
+			for (int i = 1; i < argc; ++i) {
+				if (argv[i] == nullptr) continue;
+				if (std::strcmp(argv[i], "--preset") == 0 && i + 1 < argc) {
+					const std::string name = argv[++i];
+					for (Planets::QualityPreset p : { Planets::QualityPreset::Minimal, Planets::QualityPreset::Low, Planets::QualityPreset::Medium,
+					                        Planets::QualityPreset::High, Planets::QualityPreset::Ultra }) {
+						if (name == Planets::ToString(p)) gfxSettings.ApplyPreset(p, lowEnd);
+					}
+				} else if (std::strcmp(argv[i], "--set") == 0 && i + 1 < argc) {
+					overrides += std::string(argv[++i]) + "\n";
+				}
+			}
+			if (!overrides.empty()) {
+				const std::string tmp = (std::filesystem::temp_directory_path() / "planets_cli_override.ini").string();
+				{ std::ofstream o(tmp, std::ios::trunc); o << overrides; }
+				gfxSettings.LoadFromFile(tmp);
+				std::filesystem::remove(tmp);
 			}
 		}
 		glfwSwapInterval(gfxSettings.vsync ? 1 : 0);
@@ -415,11 +440,13 @@ int main(int argc, char** argv)
 		// Opzioni di sviluppo: `--land` parte sulla superficie del pianeta 1; `--frames N` chiude dopo N frame;
 		// `--screenshot file.ppm` salva l'ultimo frame (utile per controllare il rendering senza GUI).
 		bool startLanded = false;
+		bool startHudHidden = false;
 		int  maxFrames = 0;
 		std::string screenshotPath;
 		for (int i = 1; i < argc; ++i) {
 			if (argv[i] == nullptr) continue;
 			if (std::strcmp(argv[i], "--land") == 0) startLanded = true;
+			else if (std::strcmp(argv[i], "--no-hud") == 0) startHudHidden = true;
 			else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::max(0, std::atoi(argv[++i]));
 			else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) screenshotPath = argv[++i];
 		}
@@ -432,6 +459,13 @@ int main(int argc, char** argv)
 			camera.SetMoveSpeed(80.0);
 		}
 		uint64_t frameIndex = 0;
+		uint32_t lastCameraW = 0;
+		uint32_t lastCameraH = 0;
+		// Diagnosi prestazioni (solo sviluppo): PLANETS_SKIP=terrain,props,sky,clouds,atmo disattiva quei pass
+		const std::string skipList = (std::getenv("PLANETS_SKIP") != nullptr) ? std::getenv("PLANETS_SKIP") : "";
+		auto skipPass = [&skipList](const char* name) { return skipList.find(name) != std::string::npos; };
+		double benchStart = 0.0;
+		uint64_t benchStartFrame = 0;
 
 		struct WindowUserData {
 			Planets::Camera* Camera;
@@ -453,6 +487,8 @@ int main(int argc, char** argv)
 		bool freezeOctree   = false;
 		bool gKeyWasPressed = false;
 		bool fKeyWasPressed = false;
+		bool hudVisible = !startHudHidden;   // F1: nasconde i pannelli ImGui (su PC senza GPU il disegno dell'UI costa ~20 ms/frame)
+		bool f1KeyWasPressed = false;
 		bool  flashlightOn        = true;
 		float flashlightIntensity = 3.5f;
 		float brushRadius   = 4.0f;
@@ -494,6 +530,12 @@ int main(int argc, char** argv)
 			}
 			fKeyWasPressed = fKeyDown;
 
+			bool f1KeyDown = (glfwGetKey(window, GLFW_KEY_F1) == GLFW_PRESS);
+			if (f1KeyDown && !f1KeyWasPressed) {
+				hudVisible = !hudVisible;
+			}
+			f1KeyWasPressed = f1KeyDown;
+
 			// 1. Update Camera / Fisica, Octree & Terraforming
 			{
 				if (viewportSize.x > 0.0f && viewportSize.y > 0.0f) {
@@ -504,10 +546,19 @@ int main(int argc, char** argv)
 					const uint32_t internalW = std::max(1u, static_cast<uint32_t>(std::round(static_cast<float>(outW) * clampedScale)));
 					const uint32_t internalH = std::max(1u, static_cast<uint32_t>(std::round(static_cast<float>(outH) * clampedScale)));
 
+					// Con downsampling (scale < 1) anche il post-process/LDR gira alla risoluzione interna e ImGui stira il
+					// risultato (filtro lineare): il composite a risoluzione piena costava ~25 ms/frame senza GPU.
+					// Con supersampling (scale > 1) l'LDR resta alla risoluzione di uscita per il filtraggio finale.
+					const uint32_t ldrW = (clampedScale < 1.0f) ? internalW : outW;
+					const uint32_t ldrH = (clampedScale < 1.0f) ? internalH : outH;
 					const auto& ldrCurrentSpec = viewportFramebuffer.GetSpecification();
-					if (ldrCurrentSpec.Width != outW || ldrCurrentSpec.Height != outH) {
-						viewportFramebuffer.Resize(outW, outH);
+					if (ldrCurrentSpec.Width != ldrW || ldrCurrentSpec.Height != ldrH) {
+						viewportFramebuffer.Resize(ldrW, ldrH);
+					}
+					if (outW != lastCameraW || outH != lastCameraH) {
 						camera.SetViewportSize(static_cast<float>(outW), static_cast<float>(outH));
+						lastCameraW = outW;
+						lastCameraH = outH;
 					}
 
 					const auto& hdrCurrentSpec = hdrSceneFramebuffer.GetSpecification();
@@ -648,6 +699,7 @@ int main(int argc, char** argv)
 				planetShader.SetInt("uFlashlightOn", flashlightOn ? 1 : 0);
 				planetShader.SetFloat("uFlashlightIntensity", flashlightIntensity);
 				planetShader.SetFloat("uFlatShading", gfxSettings.flatShading);
+				planetShader.SetInt("uSimpleShading", gfxSettings.simpleTerrainShading ? 1 : 0);
 
 				if (shadowRenderer.IsActive()) {
 					glBindTextureUnit(1, shadowRenderer.GetShadowMapArrayID());
@@ -681,13 +733,14 @@ int main(int argc, char** argv)
 					planetShader.SetFloat("uPlanetRadius", pRadius);
 					planetShader.SetFloat("uAtmoRadius", pcfg.hasAtmosphere ? pRadius * (1.0f + pcfg.atmosphereHeightRatio) : 0.0f);
 					planetShader.SetFloat3("uRayleighColor", pcfg.rayleighColor);
-					planet->Render(camera, gfxSettings.enableCulling);
+					if (!skipPass("terrain")) planet->Render(camera, gfxSettings.enableCulling);
 				}
 				planetShader.Unbind();
 
-				if (gfxSettings.showProps) {
+				if (gfxSettings.showProps && !skipPass("props")) {
 					for (auto& planet : planets) {
-						planet->RenderProps(camera, sunDir, flashlightOn, flashlightIntensity, &shadowRenderer, gfxSettings.propDrawDistance);
+						planet->RenderProps(camera, sunDir, flashlightOn, flashlightIntensity, &shadowRenderer, gfxSettings.propDrawDistance,
+											  gfxSettings.propDensityScale, gfxSettings.simpleTerrainShading);
 					}
 				}
 
@@ -727,17 +780,17 @@ int main(int argc, char** argv)
 					const Planets::GalaxyConfig& toGal   = galaxies.at(currentGalaxyId);
 					const Planets::GalaxyConfig& fromGal = (galaxies.find(prevGalaxyId) != galaxies.end())
 					                                       ? galaxies.at(prevGalaxyId) : toGal;
-					skyRenderer.Render(camera, fromGal, toGal, galaxyBlend, gfxSettings, depthTex);
+					if (!skipPass("sky")) skyRenderer.Render(camera, fromGal, toGal, galaxyBlend, gfxSettings, depthTex);
 				}
 
 				// Cloud Pass (G3): renderizzato PRIMA dell'atmosfera per ricevere aerial perspective
 				for (auto& planet : planets) {
-					cloudRenderer.RenderPlanetClouds(*planet, camera, sunDir, gfxSettings, depthTex, currentTime, 0.5f);
+					if (!skipPass("clouds")) cloudRenderer.RenderPlanetClouds(*planet, camera, sunDir, gfxSettings, depthTex, currentTime, 0.5f);
 				}
 
 				// Atmosphere Pass: attenua stelle, galassie e nuvole lontane tramite SRC1_COLOR
 				for (auto& planet : planets) {
-					atmosphereRenderer.RenderPlanetAtmosphere(*planet, camera, sunDir, depthTex, 0.5f);
+					if (!skipPass("atmo")) atmosphereRenderer.RenderPlanetAtmosphere(*planet, camera, sunDir, depthTex, 0.5f);
 				}
 
 				hdrSceneFramebuffer.Unbind();
@@ -757,6 +810,7 @@ int main(int argc, char** argv)
 			postSettings.bloomIntensity      = gfxSettings.bloomIntensity;
 			postSettings.bloomRadius         = gfxSettings.bloomRadius;
 			postSettings.autoExposure        = gfxSettings.autoExposure;
+			postSettings.fastExposure        = gfxSettings.fastExposure;
 			postSettings.exposure            = gfxSettings.exposure;
 			postSettings.saturation          = gfxSettings.saturation;
 			postSettings.chromaticAberration = gfxSettings.enableChromaticAb ? gfxSettings.chromaticAberration : 0.0f;
@@ -802,7 +856,7 @@ int main(int argc, char** argv)
 			}
 
 			postSettings.deltaTime = deltaTime;
-			postProcessRenderer.Execute(
+			if (!skipPass("post")) postProcessRenderer.Execute(
 			    hdrSceneFramebuffer,
 			    viewportFramebuffer,
 			    postSettings,
@@ -816,7 +870,9 @@ int main(int argc, char** argv)
 				ImGui::NewFrame();
 				ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
 
+				if (hudVisible) {
 				ImGui::Begin("Planets Engine - Live Control");
+				ImGui::TextDisabled("F1: nascondi/mostra i pannelli (piu' FPS senza GPU)");
 				{
 					// --- 1. Telemetria & Stato Giocatore ---
 					ImGui::Text("FPS: %.1f (%.2f ms) | Jobs: %zu coda / %zu pronti",
@@ -1003,6 +1059,7 @@ int main(int argc, char** argv)
 					}
 				}
 				ImGui::End();
+				}   // hudVisible (Live Control)
 
 				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0, 0 });
 				ImGui::Begin("Viewport");
@@ -1011,12 +1068,15 @@ int main(int argc, char** argv)
 					ImVec2 viewportPanelSize = ImGui::GetContentRegionAvail();
 					viewportSize = { viewportPanelSize.x, viewportPanelSize.y };
 					uint64_t textureID = viewportFramebuffer.GetColorAttachmentRendererID();
-					ImGui::Image(reinterpret_cast<void*>(textureID), ImVec2{ viewportSize.x, viewportSize.y }, ImVec2{ 0, 1 }, ImVec2{ 1, 0 });
+					if (!skipPass("image")) ImGui::Image(reinterpret_cast<void*>(textureID), ImVec2{ viewportSize.x, viewportSize.y }, ImVec2{ 0, 1 }, ImVec2{ 1, 0 });
 				}
 				ImGui::End();
 				ImGui::PopStyleVar();
 
-				auto settingsRes = settingsPanel.Render(gfxSettings, glRendererStr, lowEnd, settingsPath);
+				Planets::SettingsPanelResult settingsRes{};
+				if (hudVisible) {
+					settingsRes = settingsPanel.Render(gfxSettings, glRendererStr, lowEnd, settingsPath);
+				}
 				if (settingsRes.vsyncChanged) {
 					glfwSwapInterval(gfxSettings.vsync ? 1 : 0);
 				}
@@ -1035,10 +1095,20 @@ int main(int argc, char** argv)
 				glViewport(0, 0, displayW, displayH);
 				glClearColor(0.05f, 0.05f, 0.05f, 1.0f);
 				glClear(GL_COLOR_BUFFER_BIT);
-				ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+				if (!skipPass("ui")) ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 			}
 
 			++frameIndex;
+			if (maxFrames > 0) {
+				// Misura gli FPS medi sulla seconda meta' della corsa (la prima include il caricamento iniziale)
+				if (frameIndex == static_cast<uint64_t>(maxFrames / 2)) { benchStart = glfwGetTime(); benchStartFrame = frameIndex; }
+				if (static_cast<int>(frameIndex) >= maxFrames && benchStartFrame > 0) {
+					const double dt = glfwGetTime() - benchStart;
+					PL_CORE_INFO("[Bench] {} frame in {:.2f} s -> {:.2f} FPS medi ({:.1f} ms/frame)",
+					             frameIndex - benchStartFrame, dt, static_cast<double>(frameIndex - benchStartFrame) / dt,
+					             1000.0 * dt / static_cast<double>(frameIndex - benchStartFrame));
+				}
+			}
 			if (maxFrames > 0 && static_cast<int>(frameIndex) >= maxFrames) {
 				if (!screenshotPath.empty()) {
 					int sw = 0, sh = 0;

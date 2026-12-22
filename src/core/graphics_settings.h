@@ -10,7 +10,8 @@ enum class QualityPreset : uint8_t {
     Medium,
     High,
     Ultra,
-    Custom
+    Custom,
+    Minimal   // aggiunto dopo Custom: gli indici salvati in settings.ini (0..4) restano validi
 };
 
 enum class QualityLevel : uint8_t {
@@ -62,7 +63,7 @@ struct GraphicsSettings {
     bool  galaxies               = true;
 
     // --- Performance & Rendering ---
-    float  renderScale        = 1.0f; // 0.50x (downsampling) .. 2.00x (supersampling)
+    float  renderScale        = 1.0f; // 0.25x (downsampling estremo) .. 2.00x (supersampling)
     bool   enableCulling      = true;
     bool   showProps          = true;
     float  lodDistanceBias    = 3.8f;
@@ -73,6 +74,10 @@ struct GraphicsSettings {
     // --- Look ---
     float  flatShading        = 0.5f;    // 0 = normali morbide, 1 = facce piatte low-poly stile Astroneer
 
+    // --- Risparmio estremo (preset Minimal: PC senza GPU) ---
+    bool   fastExposure         = false; // auto-esposizione leggera: 144 campioni dell'HDR invece dell'intera catena bloom
+    float  propDensityScale     = 1.0f;  // 0..1: frazione dei props mostrata (stabile: sono sempre gli stessi alberi)
+    bool   simpleTerrainShading = false; // terreno senza micro-dettaglio procedurale, atmosfera e speculare semplificati
     void ApplyPreset(QualityPreset targetPreset, bool isLowEndHardware = false);
     void DetectAutoPreset(const std::string& glRenderer, bool isLowEndHardware);
 

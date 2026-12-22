@@ -54,6 +54,8 @@ const char* ToString(QualityPreset preset) {
 		return "High";
 	case QualityPreset::Ultra:
 		return "Ultra";
+	case QualityPreset::Minimal:
+		return "Minimal";
 	case QualityPreset::Custom:
 		return "Custom";
 	}
@@ -134,6 +136,44 @@ void GraphicsSettings::ApplyPreset(QualityPreset targetPreset, bool isLowEndHard
 		maxUploadsPerFrame    = 12;
 		propDrawDistance      = 110.0f;
 		flatShading           = 0.5f;
+		fastExposure          = false;
+		propDensityScale      = 1.0f;
+		simpleTerrainShading  = false;
+		break;
+
+	case QualityPreset::Minimal:
+		// PC senza GPU (rendering software su CPU): obiettivo ~10 FPS. Ogni scelta qui sotto toglie lavoro per-pixel.
+		shadows               = QualityLevel::Off;
+		ssao                  = QualityLevel::Off;
+		clouds                = CloudQuality::Off;
+		antiAliasing          = AntiAliasingMode::Off;
+		enableBloom           = false;
+		bloomIntensity        = 0.25f;
+		bloomRadius           = 0.85f;
+		autoExposure          = true;     // resta attiva (giorno/notte), ma in versione leggera: vedi fastExposure
+		fastExposure          = true;
+		exposure              = 0.95f;
+		saturation            = 1.05f;
+		enableChromaticAb     = false;
+		chromaticAberration   = 0.0f;
+		enableVignette        = false;
+		vignetteStrength      = 0.0f;
+		godRays               = false;
+		godRaysIntensity      = 0.25f;
+		lensFlare             = false;
+		lensFlareIntensity    = 0.20f;
+		starfield             = false;    // niente passata cielo a tutto schermo (il cielo diurno viene dall'atmosfera)
+		starDensityMultiplier = 0.5f;
+		galaxies              = false;
+		renderScale           = 0.50f;   // 0.40 non e' piu' veloce: il costo residuo e' l'interfaccia ImGui, non i pixel 3D
+		enableCulling         = true;
+		showProps             = true;
+		propDrawDistance      = 45.0f;
+		propDensityScale      = 0.35f;
+		simpleTerrainShading  = true;
+		flatShading           = 0.5f;
+		lodDistanceBias       = 2.4f;
+		maxUploadsPerFrame    = 6;
 		break;
 
 	case QualityPreset::Medium:
@@ -165,6 +205,9 @@ void GraphicsSettings::ApplyPreset(QualityPreset targetPreset, bool isLowEndHard
 		maxUploadsPerFrame    = isLowEndHardware ? 16 : 28;
 		propDrawDistance      = 180.0f;
 		flatShading           = 0.5f;
+		fastExposure          = false;
+		propDensityScale      = 1.0f;
+		simpleTerrainShading  = false;
 		break;
 
 	case QualityPreset::High:
@@ -196,6 +239,9 @@ void GraphicsSettings::ApplyPreset(QualityPreset targetPreset, bool isLowEndHard
 		maxUploadsPerFrame    = isLowEndHardware ? 20 : 48;
 		propDrawDistance      = 240.0f;
 		flatShading           = 0.5f;
+		fastExposure          = false;
+		propDensityScale      = 1.0f;
+		simpleTerrainShading  = false;
 		break;
 
 	case QualityPreset::Ultra:
@@ -227,6 +273,9 @@ void GraphicsSettings::ApplyPreset(QualityPreset targetPreset, bool isLowEndHard
 		maxUploadsPerFrame    = isLowEndHardware ? 24 : 64;
 		propDrawDistance      = 320.0f;
 		flatShading           = 0.5f;
+		fastExposure          = false;
+		propDensityScale      = 1.0f;
+		simpleTerrainShading  = false;
 		break;
 
 	case QualityPreset::Custom:
@@ -255,7 +304,9 @@ void GraphicsSettings::DetectAutoPreset(const std::string& glRenderer, bool isLo
 	    gpu.find("arc a7") != std::string::npos;
 
 	QualityPreset detected = QualityPreset::High;
-	if (isLowEndHardware || isIntegratedOrSoftware) {
+	if (IsSoftwareRenderer(glRenderer)) {
+		detected = QualityPreset::Minimal;   // nessuna GPU: il preset piu' leggero
+	} else if (isLowEndHardware || isIntegratedOrSoftware) {
 		detected = QualityPreset::Low;
 	} else if (isHighEndDiscrete) {
 		detected = QualityPreset::Ultra;
@@ -264,12 +315,6 @@ void GraphicsSettings::DetectAutoPreset(const std::string& glRenderer, bool isLo
 	}
 
 	ApplyPreset(detected, isLowEndHardware);
-	if (IsSoftwareRenderer(glRenderer)) {
-		// Nessuna GPU: la CPU disegna ogni pixel. Dimezziamo la risoluzione di rendering e accorciamo i props.
-		renderScale      = 0.5f;
-		propDrawDistance = 70.0f;
-		maxUploadsPerFrame = 8;
-	}
 	PL_CORE_INFO("[Settings] Auto-Preset rilevato: {} (GPU: '{}', lowEndCPU: {})",
 	             ToString(detected), glRenderer, isLowEndHardware);
 }
@@ -313,6 +358,9 @@ bool GraphicsSettings::SaveToFile(const std::string& filepath) const {
 
 	out << "[Performance]\n";
     out << "renderScale=" << renderScale << "\n";
+	out << "fastExposure=" << (fastExposure ? 1 : 0) << "\n";
+	out << "propDensityScale=" << propDensityScale << "\n";
+	out << "simpleTerrainShading=" << (simpleTerrainShading ? 1 : 0) << "\n";
 	out << "enableCulling=" << (enableCulling ? 1 : 0) << "\n";
 	out << "showProps=" << (showProps ? 1 : 0) << "\n";
 	out << "lodDistanceBias=" << lodDistanceBias << "\n";
@@ -342,7 +390,7 @@ bool GraphicsSettings::LoadFromFile(const std::string& filepath) {
 		const std::string val = Trim(line.substr(eq + 1));
 		try {
 			if (key == "preset") {
-				int v = std::clamp(std::stoi(val), 0, static_cast<int>(QualityPreset::Custom));
+				int v = std::clamp(std::stoi(val), 0, static_cast<int>(QualityPreset::Minimal));
 				preset = static_cast<QualityPreset>(v);
 			} else if (key == "shadows") {
 				int v = std::clamp(std::stoi(val), 0, static_cast<int>(QualityLevel::High));
@@ -391,7 +439,13 @@ bool GraphicsSettings::LoadFromFile(const std::string& filepath) {
 			} else if (key == "galaxies") {
                 galaxies = (std::stoi(val) != 0);
             } else if (key == "renderScale") {
-                renderScale = std::clamp(std::stof(val), 0.50f, 2.00f);
+                renderScale = std::clamp(std::stof(val), 0.25f, 2.00f);
+            } else if (key == "fastExposure") {
+                fastExposure = (std::stoi(val) != 0);
+            } else if (key == "propDensityScale") {
+                propDensityScale = std::clamp(std::stof(val), 0.0f, 1.0f);
+            } else if (key == "simpleTerrainShading") {
+                simpleTerrainShading = (std::stoi(val) != 0);
             } else if (key == "enableCulling") {
 				enableCulling = (std::stoi(val) != 0);
 			} else if (key == "showProps") {

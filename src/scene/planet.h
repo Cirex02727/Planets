@@ -50,7 +50,9 @@ public:
                      bool flashlightOn,
                      float flashlightIntensity,
                      const ShadowRenderer* shadowRenderer = nullptr,
-                     float propMaxDistance = 240.0f);
+                     float propMaxDistance = 240.0f,
+                     float propDensityScale = 1.0f,
+                     bool simpleShading = false);
     void RenderShadowCascade(const Camera& camera,
                              const glm::mat4& lightView,
                              const glm::mat4& lightViewProj,

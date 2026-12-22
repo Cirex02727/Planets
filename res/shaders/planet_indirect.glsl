@@ -46,6 +46,7 @@ uniform vec3  uSunDir;
 uniform vec3  uCamForward;
 uniform int   uFlashlightOn;
 uniform float uFlashlightIntensity;
+uniform int   uSimpleShading;    // 1 = preset Minimal: niente micro-dettaglio, atmosfera e speculare semplificati
 uniform float uFlatShading;       // 0 = normali morbide, 1 = facce piatte (look low-poly)
 
 // Per-pianeta (impostati da main.cpp prima di planet->Render)
@@ -217,7 +218,7 @@ void main() {
     float detailFade = 1.0 - smoothstep(30000.0, 110000.0, distToCam);
     float n0 = 0.5;
     vec3 detailGrad = vec3(0.0);
-    if (detailFade > 0.001) {
+    if (uSimpleShading == 0 && detailFade > 0.001) {
         float logDist = log2(max(distToCam, 1.0));
         float octIdx  = min(floor(logDist), 16.0);
         float blend   = fract(logDist);
@@ -236,7 +237,8 @@ void main() {
     vec3 N = normalize(geomN + detailGrad * 0.24 * (1.0 - 0.7 * uFlatShading));
 
     // 2. Albedo: sRGB -> lineare, variazione tonale, roccia sui pendii ripidi, cavity AO
-    vec3 linearAlbedo = pow(max(vColor, vec3(0.0)), vec3(2.2));
+    vec3 cVal = max(vColor, vec3(0.0));
+    vec3 linearAlbedo = (uSimpleShading != 0) ? cVal * cVal : pow(cVal, vec3(2.2));   // gamma 2.0 al posto di 2.2 nel preset Minimal
     linearAlbedo *= 0.84 + 0.32 * n0;
 
     float slope = 1.0 - clamp(dot(geomN, up), 0.0, 1.0);
@@ -249,7 +251,16 @@ void main() {
     vec3 albedo = linearAlbedo * cavityAO;
 
     // 3. Sole: colore filtrato dall'atmosfera (tramonti arancioni, alba rosata)
-    vec3 sunTrans = hasAtmo ? SunTransmittance(fromCenter, sunDir) : vec3(1.0);
+    vec3 sunTrans = vec3(1.0);
+    if (hasAtmo) {
+        if (uSimpleShading != 0) {
+            // Approssimazione a un solo exp: sole bianco a mezzogiorno, arancione al tramonto
+            float e = max(dot(up, sunDir), 0.0);
+            sunTrans = exp(-vec3(0.03, 0.06, 0.125) / (e + 0.08));
+        } else {
+            sunTrans = SunTransmittance(fromCenter, sunDir);
+        }
+    }
     vec3 sunColor = vec3(1.0, 0.97, 0.92) * sunTrans;
 
     float ndotl     = dot(N, sunDir);
@@ -261,7 +272,8 @@ void main() {
     // Speculare Blinn-Phong normalizzato, piu' lucido sul blu (acqua/ghiaccio)
     vec3 halfVec = normalize(sunDir + viewDir);
     float specPower = mix(16.0, 64.0, smoothstep(0.6, 0.95, vColor.b));
-    float spec = pow(max(dot(N, halfVec), 0.0), specPower) * (specPower + 8.0) / (8.0 * 3.14159265) * 0.035 * sunShadow;
+    float spec = (uSimpleShading != 0) ? 0.0
+               : pow(max(dot(N, halfVec), 0.0), specPower) * (specPower + 8.0) / (8.0 * 3.14159265) * 0.035 * sunShadow;
 
     // 4. Ambiente: cielo (emisfero) + rimbalzo del terreno + crepuscolo
     float sunElev = dot(up, sunDir);
