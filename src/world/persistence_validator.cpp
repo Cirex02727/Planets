@@ -29,6 +29,15 @@ bool PersistenceValidator::RunFullReport(const std::filesystem::path& tempDir) {
         storeA.ApplySphereBrush({ 12.0, -4.0, 1000.0 }, 6.0, -45.0f, dirtyMin, dirtyMax);
         storeA.ApplySphereBrush({ 25.0,  8.0, 1002.0 }, 4.0, +32.0f, dirtyMin, dirtyMax);
 
+        // Verifica esplicita -0.0f / +0.0f IEEE-754 nel round-trip RLE + Checksum
+        auto blocksWithNegZero = storeA.ExportBlocks();
+        if (!blocksWithNegZero.empty()) {
+            blocksWithNegZero[0].second.deltas[0] = -0.0f;
+            blocksWithNegZero[0].second.deltas[1] = +0.0f;
+            blocksWithNegZero[0].second.deltas[2] = -0.0f;
+            storeA.ImportBlocks(blocksWithNegZero);
+        }
+
         const size_t origCount = storeA.GetEditedBlockCount();
         if (!check(origCount > 0, "ApplySphereBrush deve creare blocchi editati")) return false;
 

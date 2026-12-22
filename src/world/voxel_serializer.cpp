@@ -41,12 +41,14 @@ uint64_t HashBlockData(const std::vector<std::pair<EditBlockKey, EditBlock>>& bl
             h *= 1099511628211ULL;
         }
     };
-
     for (const auto& [key, block] : blocks) {
         mixBytes(&key.bx, sizeof(key.bx));
         mixBytes(&key.by, sizeof(key.by));
         mixBytes(&key.bz, sizeof(key.bz));
-        mixBytes(block.deltas.data(), block.deltas.size() * sizeof(float));
+        for (float rawVal : block.deltas) {
+            const float normVal = (rawVal == 0.0f) ? 0.0f : std::clamp(rawVal, -kMaxEditDelta, kMaxEditDelta);
+            mixBytes(&normVal, sizeof(normVal));
+        }
     }
     return h;
 }
@@ -57,14 +59,16 @@ void EncodeBlockRLE(const EditBlock& block, std::vector<RleRun>& outRuns) {
 
     size_t i = 0;
     while (i < kBlockVoxels) {
-        const float val = block.deltas[i];
+        const float rawVal = block.deltas[i];
+        const float val = (rawVal == 0.0f) ? 0.0f : std::clamp(rawVal, -kMaxEditDelta, kMaxEditDelta);
         uint16_t runLen = 1;
-        while ((i + runLen) < kBlockVoxels &&
-               runLen < 65535u &&
-               std::abs(block.deltas[i + runLen] - val) <= 1e-6f) {
+        while ((i + runLen) < kBlockVoxels && runLen < 65535u) {
+            const float nextRaw = block.deltas[i + runLen];
+            const float nextVal = (nextRaw == 0.0f) ? 0.0f : std::clamp(nextRaw, -kMaxEditDelta, kMaxEditDelta);
+            if (std::memcmp(&val, &nextVal, sizeof(float)) != 0) break;
             ++runLen;
         }
-        outRuns.push_back(RleRun{runLen, val});
+        outRuns.push_back(RleRun{ runLen, val });
         i += runLen;
     }
 }
@@ -75,10 +79,8 @@ bool DecodeBlockRLE(const std::vector<RleRun>& runs, EditBlock& outBlock) {
         if (run.count == 0 || cursor + run.count > kBlockVoxels) {
             return false;
         }
-        const float clampedVal = std::clamp(run.value, -kMaxEditDelta, kMaxEditDelta);
-        std::fill_n(outBlock.deltas.begin() + static_cast<std::ptrdiff_t>(cursor),
-                      run.count,
-                      clampedVal);
+        const float clampedVal = (run.value == 0.0f) ? 0.0f : std::clamp(run.value, -kMaxEditDelta, kMaxEditDelta);
+        std::fill_n(outBlock.deltas.begin() + static_cast<std::ptrdiff_t>(cursor), run.count, clampedVal);
         cursor += run.count;
     }
     return cursor == kBlockVoxels;
