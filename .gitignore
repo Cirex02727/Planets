@@ -1,0 +1,15 @@
+# Cartelle di build e output compilazione
+build/
+bin/
+compile_commands.json
+
+# Log e file generati a runtime
+*.log
+imgui.ini
+
+# Configurazione IDE / Editor
+.vscode/
+
+# File temporanei di sistema
+.DS_Store
+*~

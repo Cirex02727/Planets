@@ -1,0 +1,45 @@
+#pragma once
+
+#include "core/graphics_settings.h"
+#include "core/constants.h"
+#include "core/types.h"
+#include "core/log.h"
+
+#include "meshing/transvoxel_mesher.h"
+#include "meshing/mesher_validator.h"
+#include "meshing/mesh_job_system.h"
+
+#include "physics/planet_character_controller.h"
+#include "physics/physics_validator.h"
+
+#include "renderer/giant_buffer_validator.h"
+#include "renderer/post_process_renderer.h"
+#include "renderer/octree_debug_renderer.h"
+#include "renderer/atmosphere_renderer.h"
+#include "renderer/graphics_validator.h"
+#include "renderer/shadow_renderer.h"
+#include "renderer/cloud_renderer.h"
+#include "renderer/ssao_renderer.h"
+#include "renderer/sub_allocator.h"
+#include "renderer/taa_renderer.h"
+#include "renderer/sky_renderer.h"
+#include "renderer/giant_buffer.h"
+#include "renderer/framebuffer.h"
+#include "renderer/camera.h"
+#include "renderer/shader.h"
+
+#include "scene/planet_swap_validator.h"
+#include "scene/prop_validator.h"
+#include "scene/planet.h"
+
+#include "ui/settings_panel.h"
+
+#include "world/terraforming_validator.h"
+#include "world/persistence_validator.h"
+#include "world/density_validator.h"
+#include "world/octree_validator.h"
+#include "world/voxel_serializer.h"
+#include "world/galaxy_config.h"
+#include "world/density_field.h"
+#include "world/planet_config.h"
+#include "world/planet_octree.h"
